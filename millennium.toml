@@ -1,0 +1,21 @@
+# Millennium plugin manifest: backend (Lua), library script (frontend), store-page script (webkit). [Claude Sonnet 5.5, 2026-12-03]
+[plugin]
+id = "dev.local.macos-gptkdb"
+name = "MacOS gptkDB"
+version = "0.1.0"
+author = "Git-North"
+description = "Shows macOS and Asahi Linux compatibility badges (AppleGamingWiki, CrossOver, FEX-Emu, ProtonDB) on a game's Steam store and library pages."
+
+[backend]
+entry = "backend/main.lua"
+sources = ["backend/**/*.lua"]
+
+[frontend]
+entry = "frontend/index.tsx"
+
+[webkit]
+entry = "webkit/index.ts"
+
+[compiler]
+# starlight writes into Millennium's plugins folder only on Linux and Windows; pass a folder with -o elsewhere
+output_path = "auto"
