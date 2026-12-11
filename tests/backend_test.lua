@@ -132,6 +132,44 @@ test("Steam: macOS flag true, false, unknown app; failures are failures", functi
     eq(steam.request({ appId = 7 }), "https://store.steampowered.com/api/appdetails?appids=7&filters=platforms")
 end)
 
+-- A fake curl that writes its arguments down and answers like the real one. If these fail, the fallback runs on
+-- the wrong errors, mangles a URL into a shell command, or takes a broken transfer for an answer.
+-- [Claude Sonnet 5.5, 2026-12-11]
+local curl = require("curl")
+local function fake_curl(script)
+    write(WORK .. "/curl", "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" .. WORK .. "/curl-args'\n" .. script .. "\n")
+    sh("chmod +x '" .. WORK .. "/curl'")
+    curl.PATH = WORK .. "/curl"
+end
+test("curl fallback only for certificate errors", function()
+    eq(curl.is_cert_error("SSL peer certificate or SSH remote key was not OK"), true)
+    eq(curl.is_cert_error("Problem with the SSL CA cert (path? access rights?)"), true)
+    eq(curl.is_cert_error("Timeout was reached"), false)
+    eq(curl.is_cert_error("Couldn't resolve host name"), false)
+    eq(curl.is_cert_error(nil), false)
+end)
+test("curl fallback: body and status; the URL stays one argument; certificates stay checked", function()
+    fake_curl("printf 'line one\\nline two\\n200'")
+    local url = "https://example.invalid/a?q=it's+$(touch " .. WORK .. "/pwned)&x=`id`"
+    local r = curl.fetch(url, "Agent/1 (x; y)", 15)
+    eq(r.status, 200) eq(r.body, "line one\nline two")
+    local f = assert(io.open(WORK .. "/curl-args", "rb"))
+    local args = f:read("*a") f:close()
+    eq(args:sub(1, 3), "-q\n", "-q first:")
+    eq(args:find("\n" .. url .. "\n", 1, true) ~= nil, true, "url unchanged:")
+    eq(args:find("\n-k\n") == nil and args:find("insecure") == nil, true)
+    eq(io.open(WORK .. "/pwned", "rb"), nil)
+end)
+test("curl fallback: failures are failures", function()
+    fake_curl("printf '\\n000'; exit 60")
+    local r, err = curl.fetch("https://example.invalid/", "a", 15)
+    eq(r, nil) eq(err, "curl: failed (exit 60)")
+    fake_curl("printf 'half a bo\\n200'; exit 28")
+    eq(curl.fetch("https://example.invalid/", "a", 15), nil)
+    eq(curl.fetch("http://example.invalid/", "a", 15), nil)
+    eq(curl.fetch("file:///etc/passwd", "a", 15), nil)
+end)
+
 test("Steam news: newest patch notes date", function()
     eq(steamapp.news_signal(fixture("steamnews_1145360.json"), json), "news:1644962746")
     eq(steamapp.news_signal('{"appnews":{"newsitems":[]}}', json), nil)

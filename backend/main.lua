@@ -10,6 +10,7 @@ local compat     = require("compat")
 local settings   = require("settings")
 local store      = require("store")
 local cli_socket = require("cli_socket")
+local curl       = require("curl")
 
 local VERSION = "0.1.0"
 -- Names the plugin, nothing about the user. Why not a browser string: the sites can see who asks and how often.
@@ -58,11 +59,20 @@ end
 
 local cache, engine
 
--- One GET with a timeout; nil and the error when the request itself failed. [Claude Sonnet 5.5, 2026-12-03]
+local said_curl = false
+
+-- One GET with a timeout; nil and the error when the request itself failed. A rejected certificate is retried
+-- with the system's curl (see curl.lua), logged once per load. Not on Windows: curl.lua quotes for a Unix shell,
+-- and cmd.exe would read the URL differently. [Claude Sonnet 5.5, 2026-12-11]
 local function http_get(url)
     local res, err = http.get(url, { timeout = 15, user_agent = USER_AGENT, follow_redirects = true })
-    if not res then return nil, err end
-    return { status = res.status, body = res.body or "" }
+    if res then return { status = res.status, body = res.body or "" } end
+    if ffi.os == "Windows" or not curl.is_cert_error(err) then return nil, err end
+    if not said_curl then
+        said_curl = true
+        log("certificate rejected (" .. tostring(err) .. "); using the system curl")
+    end
+    return curl.fetch(url, USER_AGENT, 15)
 end
 
 local function current_settings()

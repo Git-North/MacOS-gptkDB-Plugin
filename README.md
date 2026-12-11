@@ -51,6 +51,10 @@ A failed request keeps the old answer and is retried after an hour. CodeWeavers 
 "Waiting" and asks again when it ends, if the page is still open. Requests name the plugin in their user agent and
 carry nothing about you.
 
+If Millennium's HTTP client rejects a site's certificate, which an ad blocker's HTTPS filtering can cause, the same
+request is made with the system's `/usr/bin/curl`, which follows your system's certificate settings. Certificates
+are still checked. This is not done on Windows.
+
 Games whose page you have not opened for **Keep cached games (months)** are deleted from the cache.
 
 The sources' terms, as far as I could find (not legal advice): AppleGamingWiki's content is CC BY-NC-SA 3.0 and its
