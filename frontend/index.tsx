@@ -251,6 +251,7 @@ const SETTINGS: { key: string; label: string; description: string; min: number; 
 	{ key: 'crossover_delay_s', label: 'CrossOver request delay (seconds)', description: 'Least time between two requests to CodeWeavers (their robots.txt asks for 100). 0 turns it off.', min: 0, max: 3600, fallback: 100 },
 ];
 const SOURCES = [
+	{ id: 'steam', name: 'Steam (has a macOS version)' },
 	{ id: 'agw', name: 'AppleGamingWiki' },
 	{ id: 'crossover', name: 'CrossOver (CodeWeavers)' },
 	{ id: 'fex', name: 'FEX-Emu wiki' },

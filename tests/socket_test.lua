@@ -79,7 +79,7 @@ local function fixture(name)
 end
 local web = {
     applegamingwiki = "agw_search_hades.json", codeweavers = "cx_search_hades.html", ["fex%-emu"] = "fex_search_hades.json",
-    protondb = "pdb_1145360.json", ISteamNews = "steamnews_1145360.json",
+    protondb = "pdb_1145360.json", ISteamNews = "steamnews_1145360.json", appdetails = "steam_appdetails_1145360.json",
 }
 local asked = {}
 millennium.version, millennium.ready = function() return "test" end, function() end
@@ -103,8 +103,9 @@ local status = json.decode(request('{"cmd":"status"}') or "null") or {}
 check("main.lua answers status", status.ok == true and status.version == "0.1.0")
 check("SQLite cache in use", status.store == "sqlite")
 local answer = json.decode(request('{"cmd":"compat","appId":1145360,"name":"Hades"}') or "null") or {}
-check("compat answers all four sources", answer.ok == true and #(answer.badges or {}) == 4)
-check("overall verdict from AppleGamingWiki", answer.overall and answer.overall.source == "agw")
+check("compat answers all five sources", answer.ok == true and #(answer.badges or {}) == 5)
+-- Hades has a Mac version and AGW rates only its Rosetta 2 path, so Steam's "Native" leads. [Claude Sonnet 5.5, 2026-12-11]
+check("overall verdict is Steam's Native", answer.overall and answer.overall.source == "steam" and answer.overall.label == "Native")
 check("requests carry the plugin's user agent", asked[1] and asked[1].ua:find("MacOS%-gptkDB%-Plugin") ~= nil)
 local view = json.decode(_G.gptkdb_view('{"appId":1145360,"name":"Hades"}'))
 check("the scripts' view call answers from the cache", view.ok == true and view.due == false)
