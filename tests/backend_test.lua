@@ -63,6 +63,14 @@ test("AGW: a page for another Steam id is never picked", function()
     local r = assert(agw.parse(ok200("agw_search_cyberpunk.json"), { appId = 999, name = "Cyberpunk 2077" }, json))
     eq(r.state, "none")
 end)
+-- If this fails, an unplayable native row is shown although CrossOver works. [Claude Sonnet 5.5, 2026-12-11]
+test("AGW: the best method wins over an unplayable native one", function()
+    local page = "{{Compatibility/macOS\n|native = unplayable\n|crossover = perfect\n}}"
+    local body = json.encode({ query = { pages = { { title = "Hades", index = 1,
+        revisions = { { slots = { main = { content = page } } } } } } } })
+    local r = require("src_agw").parse({ status = 200, body = body }, { appId = 1145360, name = "Hades" }, json)
+    eq(r.label, "CrossOver: Perfect") eq(r.details[1], "Native: Unplayable")
+end)
 test("AGW: no results, errors", function()
     eq(agw.parse({ status = 200, body = '{"batchcomplete":true}' }, { appId = 1, name = "x" }, json).state, "none")
     eq(agw.parse({ status = 503, body = "" }, { appId = 1, name = "x" }, json), nil)
@@ -107,6 +115,59 @@ test("ProtonDB: tier, 404 is none", function()
     eq(r.state, "ok") eq(r.label, "Platinum") eq(r.tier, 5) eq(r.score, 91)
     eq(pdb.parse({ status = 404, body = "" }, { appId = 1, name = "x" }, json).state, "none")
     eq(pdb.parse({ status = 500, body = "" }, { appId = 1, name = "x" }, json), nil)
+end)
+
+-- If these fail, a Mac port is missed or invented, or a rate limit is cached as "no Mac version".
+-- [Claude Sonnet 5.5, 2026-12-11]
+test("Steam: macOS flag true, false, unknown app; failures are failures", function()
+    local steam = require("src_steam")
+    local yes = steam.parse(ok200("steam_appdetails_1145360.json"), { appId = 1145360, name = "Hades" }, json)
+    eq(yes.state, "ok") eq(yes.tier, 5) eq(yes.label, "Native") eq(yes.url, "https://store.steampowered.com/app/1145360")
+    local no = steam.parse(ok200("steam_appdetails_553850.json"), { appId = 553850 }, json)
+    eq(no.state, "none") eq(no.details[1], "No macOS version on Steam")
+    eq(steam.parse({ status = 200, body = '{"7":{"success":false}}' }, { appId = 7 }, json).state, "none")
+    eq(steam.parse({ status = 429, body = "" }, { appId = 7 }, json), nil)
+    eq(steam.parse({ status = 200, body = "null" }, { appId = 7 }, json), nil)
+    eq(steam.parse({ status = 200, body = "<html>" }, { appId = 7 }, json), nil)
+    eq(steam.request({ appId = 7 }), "https://store.steampowered.com/api/appdetails?appids=7&filters=platforms")
+end)
+
+-- A fake curl that writes its arguments down and answers like the real one. If these fail, the fallback runs on
+-- the wrong errors, mangles a URL into a shell command, or takes a broken transfer for an answer.
+-- [Claude Sonnet 5.5, 2026-12-11]
+local curl = require("curl")
+local function fake_curl(script)
+    write(WORK .. "/curl", "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" .. WORK .. "/curl-args'\n" .. script .. "\n")
+    sh("chmod +x '" .. WORK .. "/curl'")
+    curl.PATH = WORK .. "/curl"
+end
+test("curl fallback only for certificate errors", function()
+    eq(curl.is_cert_error("SSL peer certificate or SSH remote key was not OK"), true)
+    eq(curl.is_cert_error("Problem with the SSL CA cert (path? access rights?)"), true)
+    eq(curl.is_cert_error("Timeout was reached"), false)
+    eq(curl.is_cert_error("Couldn't resolve host name"), false)
+    eq(curl.is_cert_error(nil), false)
+end)
+test("curl fallback: body and status; the URL stays one argument; certificates stay checked", function()
+    fake_curl("printf 'line one\\nline two\\n200'")
+    local url = "https://example.invalid/a?q=it's+$(touch " .. WORK .. "/pwned)&x=`id`"
+    local r = curl.fetch(url, "Agent/1 (x; y)", 15)
+    eq(r.status, 200) eq(r.body, "line one\nline two")
+    local f = assert(io.open(WORK .. "/curl-args", "rb"))
+    local args = f:read("*a") f:close()
+    eq(args:sub(1, 3), "-q\n", "-q first:")
+    eq(args:find("\n" .. url .. "\n", 1, true) ~= nil, true, "url unchanged:")
+    eq(args:find("\n-k\n") == nil and args:find("insecure") == nil, true)
+    eq(io.open(WORK .. "/pwned", "rb"), nil)
+end)
+test("curl fallback: failures are failures", function()
+    fake_curl("printf '\\n000'; exit 60")
+    local r, err = curl.fetch("https://example.invalid/", "a", 15)
+    eq(r, nil) eq(err, "curl: failed (exit 60)")
+    fake_curl("printf 'half a bo\\n200'; exit 28")
+    eq(curl.fetch("https://example.invalid/", "a", 15), nil)
+    eq(curl.fetch("http://example.invalid/", "a", 15), nil)
+    eq(curl.fetch("file:///etc/passwd", "a", 15), nil)
 end)
 
 test("Steam news: newest patch notes date", function()
@@ -237,14 +298,23 @@ local function engine(opts)
         ["protondb"] = ok200("pdb_1145360.json"),
         ["ISteamNews"] = ok200("steamnews_1145360.json"),
     }
+    -- Steam says "no Mac version" unless a test says otherwise, so the other tests see the plain priority order.
+    -- [Claude Sonnet 5.5, 2026-12-11]
+    if w.web["appdetails"] == nil then
+        w.web["appdetails"] = function(url)
+            local id = url:match("appids=(%d+)")
+            return { status = 200, body = '{"' .. id .. '":{"success":true,"data":{"platforms":{"mac":false}}}}' }
+        end
+    end
     w.e = compat.new({
         now = function() return w.now end, json = json, store = w.store, steam_root = opts.steam_root,
-        settings = function() return settings.resolve(w.raw, "OSX", "arm64") end,
+        settings = function() return settings.resolve(w.raw, opts.os or "OSX", "arm64") end,
         http_get = function(url)
             w.asked[#w.asked + 1] = url
             for pat, res in pairs(w.web) do
                 if url:find(pat) then
                     if res == false then return nil, "offline" end
+                    if type(res) == "function" then return res(url) end
                     return res
                 end
             end
@@ -266,7 +336,7 @@ test("engine: first view is pending and asks nothing", function()
     local w = engine()
     local v = w.e.view(1145360, "Hades")
     eq(#w.asked, 0) eq(v.due, true) eq(badge(v, "agw").state, "pending") eq(v.overall, nil)
-    eq(v.badges[1].source, "agw") eq(v.badges[4].source, "protondb")
+    eq(v.badges[1].source, "steam") eq(v.badges[2].source, "agw") eq(v.badges[5].source, "protondb")
 end)
 test("engine: refresh fills every source, overall from the top priority", function()
     local w = engine()
@@ -290,6 +360,53 @@ test("engine: AGW saying CrossOver defers to CrossOver's rating; ratings get no 
     v = w.e.view(1145360, "Hades")
     eq(v.overall.source, "agw") eq(v.overall.score, nil) eq(v.overall.via, nil)
 end)
+-- A refreshed engine for a game with a Mac version, then AGW's and CrossOver's answers replaced by hand.
+-- [Claude Sonnet 5.5, 2026-12-11]
+local function mac_engine(agw, cx)
+    local w = engine()
+    w.web["appdetails"] = ok200("steam_appdetails_1145360.json")
+    w.e.refresh(1145360, "Hades")
+    if agw then w.store.put_result(1145360, "agw", agw, nil, w.now) end
+    if cx then w.store.put_result(1145360, "crossover", cx, nil, w.now) end
+    return w.e.view(1145360, "Hades")
+end
+
+-- The user's bug (2026-12-11): a Mac port showed ProtonDB's tier. [Claude Sonnet 5.5, 2026-12-11]
+test("engine: Mac port with no AGW page is Native, not ProtonDB's platinum", function()
+    local v = mac_engine({ state = "none" }, { state = "none" })
+    eq(badge(v, "protondb").label, "Platinum")
+    eq(v.overall.source, "steam") eq(v.overall.label, "Native") eq(v.overall.tier, 5)
+end)
+-- If this fails, a broken or weak native build shows as a perfect "Native". [Claude Sonnet 5.5, 2026-12-11]
+test("engine: AGW's rating of the native build wins over Steam's flag", function()
+    local v = mac_engine({ state = "ok", tier = 5, label = "CrossOver: Perfect",
+        details = { "Native: Playable", "CrossOver: Perfect" } }, { state = "ok", tier = 5, label = "5 stars" })
+    eq(v.overall.source, "agw") eq(v.overall.label, "Native: Playable") eq(v.overall.tier, 4)
+    eq(v.overall.tier_name, "Good") eq(v.overall.via, nil)
+    -- no native row (Rosetta only): Steam's Native
+    v = mac_engine({ state = "ok", tier = 5, label = "Rosetta 2: Perfect", details = { "Rosetta 2: Perfect" } })
+    eq(v.overall.source, "steam") eq(v.overall.label, "Native")
+end)
+test("engine: an unplayable native build does not beat a method that works", function()
+    local v = mac_engine({ state = "ok", tier = 5, label = "CrossOver: Perfect",
+        details = { "Native: Unplayable", "CrossOver: Perfect" } }, { state = "ok", tier = 4, label = "4 stars" })
+    eq(v.overall.source, "crossover") eq(v.overall.label, "CrossOver: 4 stars")
+    -- nothing better: say it is unplayable
+    v = mac_engine({ state = "ok", tier = 1, label = "Native: Unplayable", details = { "Native: Unplayable" } })
+    eq(v.overall.source, "agw") eq(v.overall.label, "Native: Unplayable") eq(v.overall.tier, 1)
+end)
+test("engine: a failed Steam request leaves the priority order", function()
+    local w = engine()
+    w.web["appdetails"] = { status = 429, body = "" }
+    local v = w.e.refresh(1145360, "Hades")
+    eq(badge(v, "steam").state, "error") eq(v.overall.source, "agw")
+end)
+test("engine: off macOS the Steam source is hidden and never asked", function()
+    local w = engine({ os = "Linux" })
+    local v = w.e.refresh(1145360, "Hades")
+    eq(badge(v, "steam"), nil) eq(w.count("appdetails"), 0)
+end)
+
 test("engine: cached answers are not fetched again within the refetch days", function()
     local w = engine()
     w.e.refresh(1145360, "Hades")

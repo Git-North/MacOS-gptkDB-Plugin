@@ -9,16 +9,46 @@ local steamapp = require("steamapp")
 local M = {}
 
 M.ADAPTERS = {
-    agw = require("src_agw"), crossover = require("src_crossover"), fex = require("src_fex"),
-    protondb = require("src_protondb"),
+    steam = require("src_steam"), agw = require("src_agw"), crossover = require("src_crossover"),
+    fex = require("src_fex"), protondb = require("src_protondb"),
 }
-M.ORDER = { "agw", "crossover", "fex", "protondb" }
+M.ORDER = { "steam", "agw", "crossover", "fex", "protondb" }
 M.BY_NAME = { agw = true, crossover = true, fex = true } -- sources that need the game's name
 
 local DAY, HOUR = 86400, 3600
 local RETRY_FAILED = HOUR          -- plan: failures retried after 1 hour
 local NEWS_EVERY = DAY             -- the news fallback is asked at most once a day per game
 local PRUNE_EVERY = DAY
+
+-- The rating AGW gives the native Mac build, read from its detail lines ("Native: Perfect") so answers cached
+-- before this rule work too. Returns the tier and the label, or nil. [Claude Sonnet 5.5, 2026-12-11]
+local AGW_TIER = { Perfect = 5, Playable = 4, Runs = 3, Menu = 2, Unplayable = 1 }
+local function native_rating(agw)
+    for _, line in ipairs(type(agw.details) == "table" and agw.details or {}) do
+        local word = tostring(line):match("^Native: (%a+)$")
+        if AGW_TIER[word] then return AGW_TIER[word], line end
+    end
+end
+
+-- The badge the verdict starts from. When Steam lists a macOS version: AGW's rating of that native build if it has
+-- one (AGW knows about broken ones, for example 32-bit only), else Steam's "Native". Except an unplayable native
+-- build next to a method that does better: then AGW's best method leads, not the broken row. Without a Mac version
+-- (or with Steam hidden): the highest-priority source with data. `badges` is sorted by priority.
+-- [Claude Sonnet 5.5, 2026-12-11]
+local function lead_badge(badges, by_source)
+    local steam, agw = by_source.steam, by_source.agw
+    if steam and steam.state == "ok" and steam.tier then
+        if not (agw and agw.state == "ok" and agw.tier) then return steam end
+        local tier, label = native_rating(agw)
+        if not tier then return steam end
+        if tier == 1 and agw.tier > 1 then return agw end
+        return { source = agw.source, name = agw.name, state = "ok", tier = tier, tier_name = util.TIER_NAMES[tier],
+            label = label }
+    end
+    for _, b in ipairs(badges) do
+        if b.state == "ok" and b.tier then return b end
+    end
+end
 
 -- New engine bound to env: { now, http_get(url) -> {status, body} | nil, err, json, store, settings() ,
 -- steam_root, log }. [Claude Sonnet 5.5, 2026-12-03]
@@ -57,8 +87,8 @@ function M.new(env)
         return math.max(0, last + s.crossover_delay_s - now)
     end
 
-    -- The answer both steps return: badges sorted by priority (hidden ones left out), the overall verdict from
-    -- the highest-priority source with data, and what is still due. [Claude Sonnet 5.5, 2026-12-03]
+    -- The answer both steps return: badges sorted by priority (hidden ones left out), the overall verdict
+    -- (see lead_badge), and what is still due. [Claude Sonnet 5.5, 2026-12-11]
     local function build(app_id, id, s, now)
         local results = env.store.results(app_id)
         local badges, due_any = {}, false
@@ -98,26 +128,24 @@ function M.new(env)
             if x.priority ~= y.priority then return x.priority > y.priority end
             return x.rank < y.rank
         end)
-        -- The verdict: the highest-priority source with data. When that is AGW and its best method is CrossOver,
-        -- CodeWeavers' own rating wins, because CrossOver's database is the first-hand source for CrossOver (the
-        -- user's rule, 2026-12-03). Read from AGW's label so answers cached before this rule work too. `score` is
-        -- 0-100 for the badge's ring, only where the source publishes a number of its own (ProtonDB); ratings are
-        -- not turned into percentages (user, 2026-12-03). [Claude Sonnet 5.5, 2026-12-03]
+        -- The verdict starts from lead_badge. When that is AGW and its best method is CrossOver, CodeWeavers' own
+        -- rating wins, because CrossOver's database is the first-hand source for CrossOver (the user's rule,
+        -- 2026-12-03). Read from AGW's label so answers cached before this rule work too. `score` is 0-100 for the
+        -- badge's ring, only where the source publishes a number of its own (ProtonDB); ratings are not turned into
+        -- percentages (user, 2026-12-03). [Claude Sonnet 5.5, 2026-12-11]
         local by_source = {}
         for _, b in ipairs(badges) do by_source[b.source] = b end
         local overall
-        for _, b in ipairs(badges) do
-            if b.state == "ok" and b.tier then
-                local pick, via = b, nil
-                local cx = by_source.crossover
-                if b.source == "agw" and tostring(b.label or ""):match("^CrossOver:") and cx and cx.state == "ok" and cx.tier then
-                    pick, via = cx, b.name .. " says CrossOver"
-                end
-                overall = { source = pick.source, name = pick.name, tier = pick.tier, tier_name = pick.tier_name,
-                    label = pick.source == "crossover" and ("CrossOver: " .. pick.label) or pick.label,
-                    score = pick.score, via = via }
-                break
+        local lead = lead_badge(badges, by_source)
+        if lead then
+            local pick, via = lead, nil
+            local cx = by_source.crossover
+            if lead.source == "agw" and tostring(lead.label or ""):match("^CrossOver:") and cx and cx.state == "ok" and cx.tier then
+                pick, via = cx, lead.name .. " says CrossOver"
             end
+            overall = { source = pick.source, name = pick.name, tier = pick.tier, tier_name = pick.tier_name,
+                label = pick.source == "crossover" and ("CrossOver: " .. pick.label) or pick.label,
+                score = pick.score, via = via }
         end
         return { ok = true, appId = app_id, name = id.name, badges = badges, overall = overall, due = due_any }
     end

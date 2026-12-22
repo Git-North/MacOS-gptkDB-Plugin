@@ -3,15 +3,15 @@
 -- settings, only a key/value store (checked 2026-12-03). [Claude Sonnet 5.5, 2026-12-03]
 local M = {}
 
-M.SOURCES = { "agw", "crossover", "fex", "protondb" }
+M.SOURCES = { "steam", "agw", "crossover", "fex", "protondb" }
 
 -- Default priority per source by system: macOS puts the Mac sources first, Linux on ARM (Asahi) FEX and ProtonDB,
--- other systems ProtonDB. Higher goes first; 0 hides the source (user decision 2026-12-03).
--- [Claude Sonnet 5.5, 2026-12-03]
+-- other systems ProtonDB. Higher goes first; 0 hides the source (user decision 2026-12-03). The Steam source only
+-- reads the macOS flag, so it is off (0) everywhere but macOS. [Claude Sonnet 5.5, 2026-12-11]
 function M.default_priorities(os_name, arch)
-    if os_name == "OSX" then return { agw = 40, crossover = 30, fex = 20, protondb = 10 } end
-    if os_name == "Linux" and arch == "arm64" then return { fex = 40, protondb = 30, agw = 20, crossover = 10 } end
-    return { protondb = 40, agw = 30, crossover = 20, fex = 10 }
+    if os_name == "OSX" then return { steam = 50, agw = 40, crossover = 30, fex = 20, protondb = 10 } end
+    if os_name == "Linux" and arch == "arm64" then return { fex = 40, protondb = 30, agw = 20, crossover = 10, steam = 0 } end
+    return { protondb = 40, agw = 30, crossover = 20, fex = 10, steam = 0 }
 end
 
 -- Key -> { default, min, max }. Priorities are added by M.spec. [Claude Sonnet 5.5, 2026-12-03]

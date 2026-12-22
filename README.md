@@ -10,6 +10,7 @@ It shows how well a game runs on macOS (Apple silicon) and on Asahi Linux, from 
 
 | Source | What it says | How it finds the game |
 | --- | --- | --- |
+| [Steam store](https://store.steampowered.com) | whether there is a macOS version ("Native") | Steam app id |
 | [AppleGamingWiki](https://www.applegamingwiki.com) | rating per method: Native, Rosetta 2, CrossOver, Wine / Whisky, Parallels, ... | the page's Steam app id if it has one, else the title |
 | [CrossOver compatibility database](https://www.codeweavers.com/compatibility) (CodeWeavers) | 1 to 5 stars | title |
 | [FEX-Emu wiki](https://wiki.fex-emu.com) | Playable, In-game, Crashes, Unplayable (x86 games on ARM Linux) | the page's Steam app id, else the title |
@@ -19,9 +20,15 @@ It shows how well a game runs on macOS (Apple silicon) and on Asahi Linux, from 
 Hover a badge to see the title it matched, how it matched (Steam id or name), and when it was checked; click it to
 open the source's page.
 
-The overall verdict comes from the highest-priority source with data (see Settings). When that is AppleGamingWiki
-and its best method is CrossOver, CodeWeavers' own rating is used instead. Colours follow ProtonDB's tiers
-(platinum, gold, silver, bronze, borked); a native top rating is shown as "Native" in the old Macintosh rainbow.
+The overall verdict:
+
+- If Steam lists a macOS version, the game is **Native**. When AppleGamingWiki rates that native build, its rating
+  is used instead (it knows about broken ones, for example 32-bit only). An unplayable native build does not beat a
+  method that works.
+- Otherwise it comes from the highest-priority source with data (see Settings).
+
+When the verdict is AppleGamingWiki's and its best method is CrossOver, CodeWeavers' own rating is used instead.
+Colours follow ProtonDB's tiers (platinum, gold, silver, bronze, borked); a native top rating is shown as "Native" in the old Macintosh rainbow.
 When ProtonDB gives the verdict, its own score is shown as a ring; the other sources only publish ratings, so they
 get no percentage.
 
@@ -44,11 +51,16 @@ A failed request keeps the old answer and is retried after an hour. CodeWeavers 
 "Waiting" and asks again when it ends, if the page is still open. Requests name the plugin in their user agent and
 carry nothing about you.
 
+If Millennium's HTTP client rejects a site's certificate, which an ad blocker's HTTPS filtering can cause, the same
+request is made with the system's `/usr/bin/curl`, which follows your system's certificate settings. Certificates
+are still checked. This is not done on Windows.
+
 Games whose page you have not opened for **Keep cached games (months)** are deleted from the cache.
 
 The sources' terms, as far as I could find (not legal advice): AppleGamingWiki's content is CC BY-NC-SA 3.0 and its
 robots.txt allows this kind of use; the FEX-Emu wiki is CC0; ProtonDB's summary JSON is what the other ProtonDB
-plugins use; CodeWeavers' robots.txt allows `/compatibility` and asks for the 100 s delay.
+plugins use; CodeWeavers' robots.txt allows `/compatibility` and asks for the 100 s delay; the macOS flag comes
+from the Steam store's `appdetails` answer, which Steam does not document.
 
 **CrossOver data:** while a question to CodeWeavers about this use is still open, the plugin fetches their search
 page once when you open a game's page (only when the cached answer is due, and at most one request per CrossOver
@@ -61,9 +73,11 @@ In Steam → Millennium → Plugins → MacOS gptkDB:
 - **Refetch after (days)**, default 7
 - **Keep cached games (months)**, default 6, counted from the last time you opened the game's page
 - **CrossOver request delay (seconds)**, default 100; 0 turns the gap off
-- **A priority per source.** Higher goes first, and the highest source with data gives the overall verdict. 0 hides
-  the source and stops its requests. Defaults: macOS AppleGamingWiki 40, CrossOver 30, FEX 20, ProtonDB 10;
-  Linux on ARM (Asahi) FEX 40, ProtonDB 30, AppleGamingWiki 20, CrossOver 10; elsewhere ProtonDB first.
+- **A priority per source.** Higher goes first. When there is no macOS version on Steam, the highest source with
+  data gives the overall verdict. 0 hides the source and stops its requests. Defaults: macOS Steam 50,
+  AppleGamingWiki 40, CrossOver 30, FEX 20, ProtonDB 10; Linux on ARM (Asahi) FEX 40, ProtonDB 30,
+  AppleGamingWiki 20, CrossOver 10; elsewhere ProtonDB first. Steam is 0 off macOS: only its macOS flag is read.
+  Its Linux flag is not used yet (an x86 Linux build on Asahi still needs FEX).
 
 ## Cache
 

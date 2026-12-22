@@ -9,4 +9,5 @@ parts the parsers read.
 | `cx_search_*.html` | [CodeWeavers compatibility database](https://www.codeweavers.com/compatibility) search results, the results table only | CodeWeavers' content, kept as a short excerpt for testing |
 | `fex_search_hades.json` | [FEX-Emu wiki](https://wiki.fex-emu.com) API search | CC0 |
 | `pdb_1145360.json` | [ProtonDB](https://www.protondb.com) summary for app 1145360 | ProtonDB's summary data |
+| `steam_appdetails_*.json` | Steam store `appdetails`, platform flags only (recorded 2026-12-11) | Valve |
 | `steamnews_1145360.json` | Steam Web API `ISteamNews/GetNewsForApp`, titles, dates and tags only | Valve / the game's publisher |
